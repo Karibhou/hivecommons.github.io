@@ -350,7 +350,7 @@ baseline to compare a red PR job against.
   this list in step: every `scripts/*.sh` gate and `*.test.sh` self-test is run by a
   `run:` step in a job that runs on every PR/push (they are listed by hand, unlike the
   `node --test scripts/*.test.mjs` glob, which must itself be present and run on every
-  PR/push, in a job that pins its Node major with a `actions/setup-node` step before the
+  PR/push, in a job that pins its Node major with an `actions/setup-node` step before the
   glob, the same major `CONTRIBUTING.md` names). A job-level `if:` counts as a gate only when it can skip a `push` or
   `pull_request` event: `scripts/actions-if.mjs` evaluates the expression for both, so
   the `github.event_name != 'schedule' || …` trim that lets the 6-hourly cron run
