@@ -151,6 +151,30 @@ export function triggerProblems(yaml) {
   return problems;
 }
 
+// The job running the node glob must pin its Node major with an
+// `actions/setup-node` step placed before the glob step, so a runner-image
+// update cannot move node:test (and the V8 coverage JSON coverage-floor parses)
+// onto another major unreviewed. CONTRIBUTING.md must name the same major, so
+// local runs match CI.
+export function nodePinProblems(yaml, contributing) {
+  const job = workflowJobs(yaml).find((j) => runCommands(j.body).some((c) => c.split("\n").some((l) => l.trim() === NODE_GLOB)));
+  if (!job) return []; // reported by wiringProblems
+  // One chunk per `- ` step item under `steps:`.
+  const steps = job.body.split(/^(?=\s+-\s)/m).filter((s) => /^\s+-\s/.test(s));
+  const setupAt = steps.findIndex((s) => /^\s+-\s+uses:\s*["']?actions\/setup-node@/.test(s));
+  const globAt = steps.findIndex((s) => runCommands(s).some((c) => c.split("\n").some((l) => l.trim() === NODE_GLOB)));
+  if (setupAt < 0) return [`job \`${job.name}\` runs \`${NODE_GLOB}\` without an actions/setup-node step, so Node is whatever the runner image ships`];
+  const problems = [];
+  if (setupAt > globAt) problems.push(`job \`${job.name}\`: the actions/setup-node step comes after \`${NODE_GLOB}\``);
+  const version = /^\s*node-version:\s*["']?(\d+)(?:\.\d+){0,2}["']?\s*(?:#.*)?$/m.exec(steps[setupAt])?.[1];
+  if (!version) {
+    problems.push(`job \`${job.name}\`: actions/setup-node has no explicit numeric \`node-version:\` (e.g. "26"; lts/* and node-version-file floats do not count)`);
+  } else if (contributing !== undefined && !new RegExp(`Node\\.js ${version}(?!\\d)`).test(contributing)) {
+    problems.push(`CONTRIBUTING.md does not name Node.js ${version}, the major links.yml pins`);
+  }
+  return problems;
+}
+
 export function modeProblems(entries) {
   // entries: [{ name, mode }], mode from fs.statSync(...).mode
   return entries.filter((e) => e.name.endsWith(".sh") && !(e.mode & 0o111)).map((e) => `${e.name} is not executable (CI runs it directly)`);
@@ -334,6 +358,26 @@ test("fixture: triggers must include pull_request and push to main", () => {
   assert.deepEqual(triggerProblems(YAML.replace("branches: [main]", "branches:\n      - main")), []);
 });
 
+test("fixture: the node glob job must pin a numeric Node major with setup-node before the glob, and CONTRIBUTING must name it", () => {
+  const SETUP = '      - uses: actions/setup-node@0123456789abcdef0123456789abcdef01234567 # v7.2.0\n        with:\n          node-version: "26"\n';
+  const pinned = YAML.replace("      - name: Self-test check-links\n", SETUP + "      - name: Self-test check-links\n");
+  assert.notEqual(pinned, YAML, "fixture anchor present");
+  const CONTRIB = "they need only Python 3 and Node.js 26, the version CI pins";
+  assert.deepEqual(nodePinProblems(pinned, CONTRIB), []);
+  assert.deepEqual(nodePinProblems(pinned.replace('"26"', "26.1.0"), CONTRIB), []);
+  assert.deepEqual(nodePinProblems(YAML, CONTRIB), ["job `test` runs `node --test scripts/*.test.mjs` without an actions/setup-node step, so Node is whatever the runner image ships"]);
+  assert.ok(nodePinProblems(pinned.replace('"26"', "lts/*"), CONTRIB)[0].includes("no explicit numeric `node-version:`"));
+  assert.ok(nodePinProblems(pinned.replace('          node-version: "26"\n', ""), CONTRIB)[0].includes("no explicit numeric `node-version:`"));
+  // A node-version on another step does not count for setup-node.
+  const elsewhere = pinned.replace('        with:\n          node-version: "26"\n', "").replace("        run: scripts/check-links.test.sh\n", '        run: scripts/check-links.test.sh\n        with:\n          node-version: "26"\n');
+  assert.ok(nodePinProblems(elsewhere, CONTRIB)[0].includes("no explicit numeric `node-version:`"));
+  const late = YAML.replace("        run: node --test scripts/*.test.mjs\n", "        run: node --test scripts/*.test.mjs\n" + SETUP);
+  assert.ok(nodePinProblems(late, CONTRIB).some((p) => p.includes("comes after")));
+  assert.deepEqual(nodePinProblems(pinned, "Python 3 and Node.js (no npm install)"), ["CONTRIBUTING.md does not name Node.js 26, the major links.yml pins"]);
+  assert.deepEqual(nodePinProblems(pinned, "Python 3 and Node.js 260"), ["CONTRIBUTING.md does not name Node.js 26, the major links.yml pins"]);
+  assert.deepEqual(nodePinProblems("name: x\n", CONTRIB), [], "a missing glob job is wiringProblems' report");
+});
+
 test("fixture: shell scripts without an executable bit are reported", () => {
   assert.deepEqual(modeProblems([{ name: "a.sh", mode: 0o100755 }, { name: "b.mjs", mode: 0o100644 }]), []);
   assert.deepEqual(modeProblems([{ name: "a.sh", mode: 0o100644 }]), ["a.sh is not executable (CI runs it directly)"]);
@@ -347,6 +391,10 @@ const nodeSources = Object.fromEntries(names.filter((n) => n.endsWith(".mjs")).m
 
 test("links.yml: every scripts/ gate and self-test is run by an unconditional step, node gates run through the glob, README Checks and the PR template list them all", () => {
   assert.deepEqual(wiringProblems(yaml, { scripts: names, readme: readFileSync(README, "utf8"), prTemplate: readFileSync(PR_TEMPLATE, "utf8"), nodeSources }), [], "fixing a missing step needs a workflow edit; fixing a README or PR-template gap does not");
+});
+
+test("links.yml: the node gates run on a pinned Node major that CONTRIBUTING.md names", () => {
+  assert.deepEqual(nodePinProblems(yaml, readFileSync(join(ROOT, "CONTRIBUTING.md"), "utf8")), []);
 });
 
 test("links.yml: runs on pull_request and on push to main", () => {
