@@ -286,6 +286,13 @@ red PR job against.
   every other probe verbatim), so the on-call reader is not sent to pages the job never
   requests. Fixing a failure means editing the workflow's probe list or the runbook intro.
   Each rule has a fixture self-test. Zero dependencies.
+- `node --test scripts/schedule-freshness.test.mjs` — self-test of
+  `scripts/schedule-freshness.mjs`, the run-history check behind the `schedule-freshness`
+  job (see [Availability monitoring](#availability-monitoring)): fixtures for reading the
+  `schedule:` crons and their cadence, for a workflow that is not `active`, for a latest
+  scheduled run older than twice the shortest cadence or missing, and for a workflow the
+  Actions API does not list; every committed scheduled workflow must stay readable by the
+  check; and the CLI is run end to end against a fake `gh`. Zero dependencies.
 - `node --test scripts/site-origin.test.mjs` — static gate tying the site origin to `CNAME`,
   the one file GitHub Pages actually reads for the host: `CNAME` must be a single bare
   lowercase DNS host (no scheme, path, port, trailing dot, second line or CRLF); every
@@ -486,6 +493,17 @@ runs skip the heavier jobs; the full link check runs weekly. External link
 failures are warnings on pull requests and pushes; the weekly and manual runs
 fail on them. When a weekly scheduled run fails, its `weekly-alert` job
 likewise opens or comments on one issue titled `link check: weekly scheduled run failing`.
+
+Both alerts need a scheduled run to happen. GitHub disables a public repository's
+scheduled workflows after 60 days without repository activity, and a workflow can be
+disabled by hand, and then nothing runs and nothing alerts. So on pushes to `main`
+in this repository, the `schedule-freshness` job runs `node scripts/schedule-freshness.mjs`, which asks
+the Actions API about every committed workflow with a `schedule:` trigger (this one and
+the Scorecard workflow) and fails if one is not `active` or its latest scheduled run is
+older than twice its shortest cron cadence (12 hours here, 14 days for Scorecard). The
+first push after a quiet period is when this goes red; the
+[availability runbook](runbooks/availability-failure.md#the-schedule-freshness-job-is-red)
+has the recovery steps.
 
 Traffic analytics and shortcut usage tracking are not configured. Adding them
 requires an operator to choose a backend/property and settle privacy and consent

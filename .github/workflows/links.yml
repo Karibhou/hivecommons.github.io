@@ -82,6 +82,28 @@ jobs:
               --body "The scheduled availability probe failed: $RUN_URL. Follow runbooks/availability-failure.md."
           fi
 
+  schedule-freshness:
+    # The alert jobs fire only from a scheduled run that executed. A schedule that
+    # stops firing (GitHub disables it after 60 days without repository activity,
+    # or someone disables the workflow by hand) emits nothing, so check workflow
+    # state and run history whenever a push to main shows activity has resumed.
+    # Not on PRs: a contributor's PR must not go red over the schedule's state.
+    if: github.event_name == 'push' && github.repository == 'hivecommons/hivecommons.github.io'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check scheduled workflows are enabled and running
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: node scripts/schedule-freshness.mjs
+
   links:
     if: github.event_name != 'schedule' || github.event.schedule == '17 9 * * 1'
     runs-on: ubuntu-latest
