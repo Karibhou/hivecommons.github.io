@@ -1,0 +1,139 @@
+#!/usr/bin/env node
+// Self-test for scripts/schedule-freshness.mjs, the gate that fails when a
+// scheduled workflow is disabled or its schedule has stopped firing (#433).
+// Fixtures cover each rule; the committed workflows must stay readable by the
+// gate (every scheduled workflow found, every cron cadence understood); and the
+// CLI is run end to end against a fake `gh` on PATH. Zero dependencies.
+// Usage: node --test scripts/schedule-freshness.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+import { cronIntervalHours, freshnessProblems, scheduleCrons, scheduledWorkflows } from "./schedule-freshness.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(HERE, "..");
+const TOOL = join(HERE, "schedule-freshness.mjs");
+const NOW = new Date("2026-12-20T12:00:00Z");
+const LINKS = ".github/workflows/links.yml";
+const WEEKLY = ".github/workflows/scorecard.yml";
+const SCHEDULED = [
+  { path: LINKS, crons: ["17 9 * * 1", "43 */6 * * *"] },
+  { path: WEEKLY, crons: ["23 5 * * 1"] },
+];
+const ACTIVE = [{ path: LINKS, state: "active" }, { path: WEEKLY, state: "active" }];
+const hoursAgo = (h) => new Date(NOW - h * 3600 * 1000).toISOString();
+const FRESH = {
+  [LINKS]: { created_at: hoursAgo(5), html_url: "https://example.test/runs/1" },
+  [WEEKLY]: { created_at: hoursAgo(24 * 6), html_url: "https://example.test/runs/2" },
+};
+
+test("fixture: schedule crons are read from the on: block only", () => {
+  const yaml = `name: x\non:\n  push:\n    branches: [main]\n  schedule:\n    - cron: "17 9 * * 1"   # weekly\n    - cron: '43 */6 * * *'\n  workflow_dispatch:\n\njobs:\n  a:\n    steps:\n      - cron: "1 1 * * *"\n`;
+  assert.deepEqual(scheduleCrons(yaml), ["17 9 * * 1", "43 */6 * * *"]);
+  assert.deepEqual(scheduleCrons("name: x\non:\n  push:\n"), []);
+  assert.deepEqual(scheduleCrons("name: x\n"), []);
+});
+
+test("fixture: cron cadences", () => {
+  assert.equal(cronIntervalHours("17 9 * * 1"), 168);
+  assert.equal(cronIntervalHours("43 */6 * * *"), 6);
+  assert.equal(cronIntervalHours("5 * * * *"), 1);
+  assert.equal(cronIntervalHours(" 5 3 * * * "), 24);
+  // Shapes the gate does not understand are reported, not guessed.
+  for (const cron of ["5 3 1 * *", "5 3 * 2 *", "5 3 * * 1-5", "5 1,13 * * *", "*/5 * * * *", "5 * * * 1", "5 3 * *"]) {
+    assert.equal(cronIntervalHours(cron), undefined, cron);
+  }
+});
+
+test("fixture: active workflows with recent scheduled runs pass", () => {
+  assert.deepEqual(freshnessProblems({ scheduled: SCHEDULED, apiWorkflows: ACTIVE, latestRuns: FRESH, now: NOW }), []);
+});
+
+test("fixture: a disabled workflow is reported with its recovery command", () => {
+  const apiWorkflows = [{ path: LINKS, state: "disabled_inactivity" }, { path: WEEKLY, state: "disabled_manually" }];
+  assert.deepEqual(freshnessProblems({ scheduled: SCHEDULED, apiWorkflows, latestRuns: FRESH, now: NOW }), [
+    `${LINKS} is disabled_inactivity, so its schedule does not run; re-enable it with \`gh workflow enable links.yml\``,
+    `${WEEKLY} is disabled_manually, so its schedule does not run; re-enable it with \`gh workflow enable scorecard.yml\``,
+  ]);
+});
+
+test("fixture: a stale or missing scheduled run is reported against twice the shortest cadence", () => {
+  const latestRuns = {
+    [LINKS]: { created_at: hoursAgo(13), html_url: "https://example.test/runs/3" },
+    [WEEKLY]: null,
+  };
+  assert.deepEqual(freshnessProblems({ scheduled: SCHEDULED, apiWorkflows: ACTIVE, latestRuns, now: NOW }), [
+    `${LINKS} last ran on schedule at ${hoursAgo(13)} (13 h ago, limit 12 h): https://example.test/runs/3`,
+    `${WEEKLY} has no scheduled run on record (expected one at least every 168 h)`,
+  ]);
+  // Exactly at the limit still passes; an unparseable timestamp does not.
+  const edge = { [LINKS]: { created_at: hoursAgo(12), html_url: "u" }, [WEEKLY]: { created_at: "not a date", html_url: "v" } };
+  assert.deepEqual(freshnessProblems({ scheduled: SCHEDULED, apiWorkflows: ACTIVE, latestRuns: edge, now: NOW }), [
+    `${WEEKLY} last ran on schedule at not a date (NaN h ago, limit 336 h): v`,
+  ]);
+});
+
+test("fixture: unlisted workflows, unreadable crons and an empty tree are reported", () => {
+  const scheduled = [{ path: LINKS, crons: ["5 3 1 * *"] }, { path: WEEKLY, crons: ["23 5 * * 1"] }];
+  assert.deepEqual(freshnessProblems({ scheduled, apiWorkflows: [ACTIVE[0]], latestRuns: {}, now: NOW }), [
+    `${LINKS} has a cron whose cadence this gate cannot read (5 3 1 * *); teach cronIntervalHours its shape`,
+    `${WEEKLY} declares a schedule but the Actions API does not list it`,
+  ]);
+  assert.deepEqual(freshnessProblems({ scheduled: [], apiWorkflows: ACTIVE, latestRuns: {}, now: NOW }), [
+    "no committed workflow declares a `schedule:` trigger, so nothing was checked",
+  ]);
+});
+
+test("committed workflows: every scheduled workflow is found and its cadence understood", () => {
+  const found = scheduledWorkflows(ROOT);
+  const paths = found.map((w) => w.path);
+  assert.ok(paths.includes(LINKS), "links.yml declares its schedules");
+  assert.ok(paths.includes(WEEKLY), "scorecard.yml declares its schedule");
+  for (const { path, crons } of found) {
+    for (const cron of crons) assert.notEqual(cronIntervalHours(cron), undefined, `${path}: ${cron}`);
+  }
+  assert.equal(Math.min(...found.find((w) => w.path === LINKS).crons.map(cronIntervalHours)), 6);
+});
+
+test("CLI: queries the Actions API through gh and fails on a disabled workflow", () => {
+  const bin = mkdtempSync(join(tmpdir(), "schedule-freshness-"));
+  try {
+    // Fake `gh api <path>`: lists every committed scheduled workflow in
+    // $FAKE_STATE and answers each runs query with one run created just now.
+    writeFileSync(join(bin, "gh"), `#!/bin/sh
+case "$2" in
+  repos/o/r/actions/workflows\\?*)
+    printf '{"workflows":['; sep=''
+    for p in $FAKE_PATHS; do printf '%s{"path":"%s","state":"%s"}' "$sep" "$p" "$FAKE_STATE"; sep=','; done
+    printf ']}\\n' ;;
+  repos/o/r/actions/workflows/*/runs\\?event=schedule\\&per_page=1)
+    printf '{"workflow_runs":[{"created_at":"%s","html_url":"https://example.test/run"}]}\\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ;;
+  *) echo "unexpected gh call: $*" >&2; exit 3 ;;
+esac
+`);
+    chmodSync(join(bin, "gh"), 0o755);
+    const paths = scheduledWorkflows(ROOT).map((w) => w.path).join(" ");
+    const run = (env) => spawnSync(process.execPath, [TOOL], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, FAKE_PATHS: paths, ...env },
+    });
+
+    const ok = run({ GH_REPO: "o/r", FAKE_STATE: "active" });
+    assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+    assert.match(ok.stdout, /\.github\/workflows\/links\.yml: active, last scheduled run \d{4}-/);
+
+    const off = run({ GH_REPO: "o/r", FAKE_STATE: "disabled_inactivity" });
+    assert.equal(off.status, 1, off.stdout + off.stderr);
+    assert.match(off.stdout, /::error::\.github\/workflows\/links\.yml is disabled_inactivity/);
+    assert.match(off.stdout, /last scheduled run none/);
+
+    const noRepo = run({ GH_REPO: "" });
+    assert.equal(noRepo.status, 2);
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
+});

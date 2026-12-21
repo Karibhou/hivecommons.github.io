@@ -48,6 +48,30 @@ Manual re-runs do not add to it.
 | A path returns 5xx or times out intermittently | Pages/CDN degradation | Re-run after a few minutes; escalate only if it persists |
 | The probe URL list no longer matches the site | A probed page was intentionally removed | Update the list in the `availability` job and keep `scripts/availability-probes.test.mjs` passing; never drop a probe just to turn the job green |
 
+## The `schedule-freshness` job is red
+
+A red probe needs a probe that ran. When the schedule itself has stopped, nothing
+above fires: no red run, no issue. The Link check workflow's `schedule-freshness` job
+covers that case. On pushes to `main` it runs `node scripts/schedule-freshness.mjs`,
+which fails when a workflow with a `schedule:` trigger (`links.yml`, `scorecard.yml`)
+is not `active`, or when its latest scheduled run is older than twice its shortest cron
+cadence. Each `::error::` line names the workflow and either its state or the time and
+URL of its last scheduled run.
+
+1. `disabled_inactivity`: GitHub disables a public repository's scheduled workflows after
+   60 days without repository activity. `disabled_manually`: someone disabled it in the
+   Actions tab. Either way, re-enable it with the command the error prints, for example
+   `gh workflow enable links.yml --repo hivecommons/hivecommons.github.io`.
+2. Then run the probe straight away rather than waiting for the next cron:
+   `gh workflow run links.yml --repo hivecommons/hivecommons.github.io`, and read its
+   result with the triage steps above. A dispatched run does not count as a scheduled
+   one, so the job stays red until the next cron has fired; re-run it after that.
+3. Active but stale: check <https://www.githubstatus.com/> for an Actions incident
+   delaying schedules, and the workflow's run list for scheduled runs that were queued
+   and never started. If the cron was changed on purpose, the limit follows it.
+4. Every outage or link-rot week the schedule missed went unchecked: run the probe and
+   a full link check (`gh workflow run links.yml`) before closing the incident.
+
 ## After
 
 - Re-run the `availability` job via manual dispatch and confirm it passes.
