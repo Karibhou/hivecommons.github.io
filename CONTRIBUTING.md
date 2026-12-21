@@ -10,7 +10,8 @@ were written for `hivecommons/hive` and do not apply here.
 
 Run the checks from the repository root. The README's
 [Local preview and running the checks](README.md#local-preview-and-running-the-checks)
-section lists them, and they need only Python 3 and Node.js (no `npm install`):
+section lists them, and they need only Python 3 and Node.js 26, the version CI pins
+(no `npm install`):
 
 ```sh
 node --test scripts/*.test.mjs
