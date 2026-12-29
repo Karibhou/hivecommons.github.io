@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Static gate keeping llms.txt in step with index.html. llms.txt is the
 // machine-readable summary LLM crawlers read instead of the page, and its
-// prose enumerates the supported agent CLIs, inference engines/gateways and
-// the infrastructure sponsors by name. Those lists are hand-copied from the
-// integration chips and the infra-thanks logo row on index.html; nothing else
+// prose enumerates the supported integrations and the infrastructure sponsors
+// by name. Those lists are hand-copied from the integration chips on
+// integrations/index.html and the infra-thanks logo row on index.html; nothing else
 // notices when a chip is added, renamed or dropped while the summary keeps
 // advertising the old list. The Community and Adopters sections are gated the
 // same way against the Join in links, the adopters note and the How Hive works
@@ -40,6 +40,10 @@ export function splitProseList(text) {
 }
 
 const SENTENCES = {
+  workSources: /^Hive supports work sources including (.+?)\.\s*$/m,
+  signIn: /^Hive supports hub sign-in providers including (.+?)\.\s*$/m,
+  sourceControl: /^Hive supports source control including (.+?)\.\s*$/m,
+  externalExecution: /^Hive supports external execution including (.+?)\.\s*$/m,
   agentClis: /^Hive supports agent CLIs including (.+?)\.\s*$/m,
   inference: /^Hive supports inference engines and gateways including (.+?)\.\s*$/m,
   infra: /^Thanks to (.+?) for powering Hive Commons\.\s*$/m,
@@ -106,6 +110,17 @@ export function inferenceChipNames(html) {
 
 export function agentCliChipNames(html) {
   return chipsIn(sectionByHeading(html, "agent-cli-title")).map((c) => c.name);
+}
+
+// The "Work sources and sign-in" band as two llms.txt lists. The sign-in chip
+// names its providers in one chip ("A · B"), marked "sign-in" in its note.
+export function workSourceBandNames(html) {
+  const chips = chipsIn(sectionByHeading(html, "work-source-title"));
+  const isSignIn = (c) => /\bsign-in\b/i.test(c.note);
+  return {
+    workSources: chips.filter((c) => !isSignIn(c)).map((c) => c.name),
+    signIn: chips.filter(isSignIn).flatMap((c) => c.name.split(" · ")),
+  };
 }
 
 // backend id from a chip note ("Anthropic · backend: claude" -> "claude"),
@@ -180,6 +195,80 @@ export function docsAgentCliProblems(band, snapshot) {
       );
     } else if (!band[name]) {
       problems.push(`Agent CLIs chip ${JSON.stringify(name)} has no "backend: <id>" note for the snapshot to compare`);
+    }
+  }
+  return problems;
+}
+
+// The same rule for the other five bands (#634), keyed by band heading id:
+// chip name -> the " · " segments its note must carry (the config id the docs
+// page gives, and the status word when the docs mark it partial). Fetched
+// 2026-12-29 from https://docs.hivecommons.dev/docs/hive/integrations; re-cite
+// when that page changes. Its related-only projects (gh-aw, Symphony,
+// vibe-kanban) are not integrations, and "Isolation and secrets" has no band.
+const DOCS_BANDS = {
+  "work-source-title": {
+    "GitHub Issues": [],
+    "GitHub Projects": [],
+    "Linear": [],
+    "Jira Cloud": [],
+    "Jira Data Center": [],
+    "Spektacular run stages": [],
+    "Crustify": [],
+    "Wavefront": [],
+    "Microsoft · GitHub · IBM · Google": [],
+  },
+  "source-control-title": {
+    "GitHub": [],
+    "GitHub Enterprise": [],
+    "GitLab": ["project.forge: gitlab", "partial, in progress"],
+    "Gitea": ["project.forge: gitea", "partial, in progress"],
+    "Forgejo": ["project.forge: forgejo", "partial, in progress"],
+  },
+  "external-execution-title": {
+    "Flue": ["extwork_flue"],
+  },
+  "inference-title": {
+    "vLLM": ["backend: vllm"],
+    "llm-d": ["backend: llm-d"],
+    "LiteLLM": ["backend: litellm"],
+    "IBM watsonx.ai": ["backend: watsonx"],
+    // Not on the integrations page: cited from hive's
+    // src/docs/contributor-relay.md, "Apple MLX local inference".
+    "Apple MLX": [],
+  },
+  "gateway-title": {
+    "OpenRouter": ["backend: openrouter"],
+    "Custom OpenAI-compatible": ["kind: custom"],
+    "Jev": ["classifier.backend: jev", "partner"],
+    "Anthropic": ["backend: anthropic"],
+    "OpenAI": ["backend: openai"],
+    "DeepSeek": ["backend: deepseek"],
+  },
+};
+
+export function docsBandProblems(heading, chips, snapshot) {
+  const problems = [];
+  const notes = new Map(chips.map((c) => [c.name, c.note]));
+  for (const [name, required] of Object.entries(snapshot)) {
+    if (!notes.has(name)) {
+      problems.push(
+        `#${heading}: the DOCS_BANDS snapshot lists ${JSON.stringify(name)} but the band has no chip for it — add it, or update the snapshot if the docs page changed`,
+      );
+      continue;
+    }
+    const segments = notes.get(name).split(" · ");
+    for (const segment of required) {
+      if (!segments.includes(segment)) {
+        problems.push(`#${heading}: chip ${JSON.stringify(name)} note lacks ${JSON.stringify(segment)}`);
+      }
+    }
+  }
+  for (const name of notes.keys()) {
+    if (!Object.hasOwn(snapshot, name)) {
+      problems.push(
+        `#${heading}: chip ${JSON.stringify(name)} is not in the DOCS_BANDS snapshot — cite the docs entry and add it, or drop the chip`,
+      );
     }
   }
   return problems;
@@ -265,14 +354,22 @@ test("splitProseList handles Oxford and non-Oxford lists, 'and', and single item
   assert.deepEqual(splitProseList("Oh My Pi, IBM watsonx.ai and\n  Akamai (Linode)"), ["Oh My Pi", "IBM watsonx.ai", "Akamai (Linode)"]);
 });
 
-test("parseLlmsTxt extracts the three enumerating sentences and reports absent ones as null", () => {
+test("parseLlmsTxt extracts the enumerating sentences and reports absent ones as null", () => {
   const txt = [
     "# X",
+    "Hive supports work sources including Tracker.",
+    "Hive supports hub sign-in providers including Idp.",
+    "Hive supports source control including Forge and Other.\nOther support is partial.",
+    "Hive supports external execution including Runner.",
     "Hive supports agent CLIs including Foo CLI, Bar and Baz.",
     "Hive supports inference engines and gateways including vLLM and OpenAI.",
     "Thanks to Alpha, Beta and Gamma for powering Hive Commons.",
   ].join("\n\n");
   assert.deepEqual(parseLlmsTxt(txt), {
+    workSources: ["Tracker"],
+    signIn: ["Idp"],
+    sourceControl: ["Forge", "Other"],
+    externalExecution: ["Runner"],
     agentClis: ["Foo CLI", "Bar", "Baz"],
     inference: ["vLLM", "OpenAI"],
     infra: ["Alpha", "Beta", "Gamma"],
@@ -374,6 +471,25 @@ test("docsAgentCliProblems flags drift in every direction and stays quiet in ste
   assert.equal(docsAgentCliProblems({ Alpha: "alpha" }, { Alpha: "alpha" }).length, 0);
 });
 
+test("docsBandProblems flags a missing chip, an unlisted chip and a dropped note segment", () => {
+  const snapshot = { Alpha: ["backend: alpha", "partial"], Beta: [] };
+  const chips = [{ name: "Alpha", note: "backend: alpha · partial" }, { name: "Beta", note: "anything" }];
+  assert.deepEqual(docsBandProblems("x-title", chips, snapshot), []);
+  const msgs = docsBandProblems("x-title", [{ name: "Alpha", note: "backend: alpha-2 · partial" }, { name: "Ghost", note: "" }], snapshot);
+  assert.equal(msgs.length, 3);
+  assert.match(msgs.join("\n"), /"Alpha" note lacks "backend: alpha"/);
+  assert.match(msgs.join("\n"), /"Beta" but the band has no chip/);
+  assert.match(msgs.join("\n"), /"Ghost" is not in the DOCS_BANDS snapshot/);
+});
+
+test("workSourceBandNames splits the sign-in chip's providers from the work sources", () => {
+  const html = `<section><h3 id="work-source-title">W</h3><ul>
+    <li><span class="integration-chip">Tracker</span><span>default work source</span></li>
+    <li><span class="integration-chip">One · Two</span><span>hub sign-in providers</span></li>
+  </ul></section>`;
+  assert.deepEqual(workSourceBandNames(html), { workSources: ["Tracker"], signIn: ["One", "Two"] });
+});
+
 test("infraLabels reads every infra-logo-label", () => {
   assert.deepEqual(infraLabels(FIXTURE_HTML), ["Host One", "Host Two"]);
 });
@@ -455,7 +571,7 @@ test("fixture: releasesLinkFromLlms reads the bullet's release URL or returns nu
 
 const live = parseLlmsTxt(LLMS_TXT);
 
-test("llms.txt still carries the three enumerating sentences the gate relies on", () => {
+test("llms.txt still carries the enumerating sentences the gate relies on", () => {
   for (const [key, names] of Object.entries(live)) {
     assert.ok(names, `llms.txt lost the "${key}" sentence (pattern ${SENTENCES[key]}) — restore it or update this gate`);
     assert.ok(names.length > 0, `llms.txt "${key}" sentence names nothing`);
@@ -475,6 +591,22 @@ test("the Agent CLIs band mirrors the docs integrations page snapshot, backend i
   assert.ok(Object.keys(band).length > 0, "no chips under #agent-cli-title");
   const problems = docsAgentCliProblems(band, DOCS_AGENT_CLIS);
   assert.deepEqual(problems, [], problems.join("\n"));
+});
+
+test("the other integration bands mirror the docs integrations page snapshot", () => {
+  const problems = Object.entries(DOCS_BANDS).flatMap(([heading, snapshot]) =>
+    docsBandProblems(heading, chipsIn(sectionByHeading(INTEGRATIONS_HTML, heading)), snapshot),
+  );
+  assert.deepEqual(problems, [], problems.join("\n"));
+});
+
+test("llms.txt work source, sign-in, source control and external execution lists match their chips", () => {
+  const chipNames = (heading) => chipsIn(sectionByHeading(INTEGRATIONS_HTML, heading)).map((c) => c.name);
+  const { workSources, signIn } = workSourceBandNames(INTEGRATIONS_HTML);
+  assertSameSet(workSources, live.workSources ?? [], "work sources");
+  assertSameSet(signIn, live.signIn ?? [], "sign-in providers");
+  assertSameSet(chipNames("source-control-title"), live.sourceControl ?? [], "source control");
+  assertSameSet(chipNames("external-execution-title"), live.externalExecution ?? [], "external execution");
 });
 
 test("llms.txt agent CLI list matches the Agent CLIs chips on integrations/index.html", () => {

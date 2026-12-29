@@ -32,11 +32,21 @@ The project family catalog is at https://hivecommons.dev/projects/ and the integ
 - [forager](https://github.com/hivecommons/forager): Linux desktop app for Hive contributors; sign in with GitHub and run a contributor relay that works hive tasks in a container, within your AI quota reserve.
 - [colony](https://github.com/hivecommons/colony): contributor affiliation and activity enrichment from public CNCF sources; given a GitHub login or an email address, reports where a contributor works (cncf/gitdm) and what they have contributed to (CNCF DevStats). Go library and CLI; early software. Releases: https://github.com/hivecommons/colony/releases.
 
-## Supported agents and inference engines
+## Supported integrations
+
+Hive supports work sources including GitHub Issues, GitHub Projects, Jira Cloud, Jira Data Center, Linear, Spektacular run stages, Crustify and Wavefront.
+
+Hive supports hub sign-in providers including Microsoft, GitHub, IBM and Google.
+
+Hive supports source control including GitHub, GitHub Enterprise, GitLab, Gitea and Forgejo.
+GitLab, Gitea and Forgejo support is partial, in progress.
+
+Hive supports external execution including Flue.
+Flue is a report-only pilot.
 
 Hive supports agent CLIs including Claude Code, GitHub Copilot CLI, Goose, OpenAI Codex CLI, Pi, IBM Bob, Aider, Gemini CLI, Google Antigravity CLI, OpenCode, Kilo Code, Muse Code, Oh My Pi and OpenHands.
 
-Hive supports inference engines and gateways including vLLM, llm-d, LiteLLM, IBM watsonx.ai, Apple MLX, OpenRouter, Anthropic, OpenAI and DeepSeek.
+Hive supports inference engines and gateways including vLLM, llm-d, LiteLLM, IBM watsonx.ai, Apple MLX, OpenRouter, Anthropic, OpenAI, DeepSeek and Custom OpenAI-compatible.
 
 Integration catalog: https://hivecommons.dev/integrations/
 See all integrations: https://docs.hivecommons.dev/docs/hive/integrations

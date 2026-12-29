@@ -10,16 +10,18 @@ status, ACMM, the hosted offering and the canonical surfaces), and `sitemap.xml`
 canonical top-level pages (not every shortcut redirect) for `robots.txt`'s `Sitemap:`
 entry — when adding a new top-level page, add it to `sitemap.xml` too.
 
-The Agent CLIs section of `integrations/index.html` has one inclusion rule: it mirrors the
-agent CLI backends the [docs integrations
-page](https://docs.hivecommons.dev/docs/hive/integrations) lists, status word included —
-a backend the docs mark experimental or partial still gets a chip, with that maturity in
-its note (Forgejo "partial, in progress", OpenHands "experimental, headless-only"), because
-the chips and `llms.txt` are the surfaces LLM crawlers read and what they omit is read as
-what Hive lacks. `scripts/llms-txt.test.mjs` pins the docs page's agent CLI list as a
-snapshot (`DOCS_AGENT_CLIS`), so a chip drifting from the recorded docs list fails CI;
-when hive ships, renames or drops a backend, update the snapshot and the band (chip,
-`index.html` JSON-LD keywords, `llms.txt` sentence) in the same change.
+Every band of `integrations/index.html` has one inclusion rule: it mirrors what the [docs
+integrations page](https://docs.hivecommons.dev/docs/hive/integrations) lists as
+integrated, status word included — an integration the docs mark experimental or partial
+still gets a chip, with that maturity in its note (Forgejo "partial, in progress",
+OpenHands "experimental, headless-only"), because the chips and `llms.txt` are the surfaces
+LLM crawlers read and what they omit is read as what Hive lacks. Projects the docs list
+only as related work are not integrations, and the one chip the docs page does not list
+(Apple MLX) cites its own docs page. `scripts/llms-txt.test.mjs` pins the docs page's
+lists as snapshots (`DOCS_AGENT_CLIS` and `DOCS_BANDS`), so a chip drifting from the
+recorded docs list fails CI; when hive ships, renames or drops an integration, update the
+snapshot and the band (chip, `index.html` JSON-LD keywords, `llms.txt` sentence) in the
+same change.
 
 The community meeting record lives at `/agenda` — `agenda/index.html` plus one dated
 notes page per held meeting (`agenda/<date>/index.html`) and one dated skip entry per
@@ -651,13 +653,15 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   fixture self-test. Offline; needs only bash.
 - `node --test scripts/llms-txt.test.mjs` — static gate keeping `llms.txt` in step with
   the content pages (`index.html`, `projects/index.html`, `integrations/index.html`): the
-  agent CLIs it names must equal the Agent CLIs chips and the inference
-  engines/gateways it names must equal the engine and gateway chips (both on
+  work sources, sign-in providers, source control, external execution and agent CLIs it
+  names must equal those chips and the inference
+  engines/gateways it names must equal the engine and gateway chips (all on
   `integrations/index.html`; classifier chips
   excluded), and its infrastructure thanks must equal the infra-thanks logo labels — in
   both directions, so adding, renaming or dropping a chip without updating `llms.txt`
   fails CI. The Agent CLIs chips must also match the `DOCS_AGENT_CLIS` snapshot of the
-  docs integrations page, backend ids included (#498). Also requires the "See all
+  docs integrations page, backend ids included (#498), and the other five bands must match
+  the `DOCS_BANDS` snapshot of the same page (#634). Also requires the "See all
   integrations" docs URL to appear in `llms.txt`,
   and enforces the completeness contract (#507): the summary must carry the CNCF
   Sandbox status, ACMM (the AI-native Capability Maturity Model), the hosted offering,
@@ -686,12 +690,13 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   answers `301` for `/docs`, which `curl` without `-L` reports as a failure) and resolves
   to a committed page or lies under a `PROJECT_SITES` prefix of `check-links.sh` (served by a
   sibling Pages repo, so probing it is the only way to see it); every canonical page in
-  `sitemap.xml`, `/404.html` and every `PROJECT_SITES` prefix is probed; at
+  `sitemap.xml`, `/404.html`, the Atom feed `/news/feed.xml` and every `PROJECT_SITES` prefix is probed; at
   least one redirect shortcut is probed; no duplicates; the probe does not discard the
   response body but fails a 200 with wrong content — the soft-404 pattern, read from
   `check-links.sh` so it has one definition, on every probed page but the 404 page (the one
-  page meant to carry not-found wording) and the committed `index.html` `<title>` on the
-  homepage, both read from a checkout in the same job; the probe also fetches the homepage's
+  page meant to carry not-found wording), the committed `index.html` `<title>` on the
+  homepage, both read from a checkout in the same job, and the Atom `<feed>` root element
+  on the feed (#631); the probe also fetches the homepage's
   rendering assets — every same-origin `<link rel="stylesheet">` href in `index.html` plus
   every same-origin `url()` those stylesheets reference (the self-hosted fonts), derived
   from the checkout so the asset list cannot rot, each required to return 200 with a
@@ -1111,10 +1116,11 @@ The **Link check** workflow runs every Monday at 09:17 UTC, every 6 hours for
 the availability probe alone, and can also be run manually from the Actions tab.
 On those runs, its separate `availability` job
 requests the live homepage, `/stories/`, the `/projects/` and `/integrations/` catalog
-pages, `/accessibility/`, `/news/`, `/talks/`, `/agenda/`, a sample of the shortcut redirects, `/404.html` and the
+pages, `/accessibility/`, `/news/` and its Atom feed `/news/feed.xml`, `/talks/`, `/agenda/`, a sample of the shortcut redirects, `/404.html` and the
 /software-factory/ and /benchmarks/ project sites (served from the sibling
 `hivecommons/software-factory` and `hivecommons/benchmarks` repos, so they have no files here) over HTTPS and fails unless every one returns HTTP 200 with the site's
-bytes: the homepage must carry the `<title>` of the committed `index.html`, and every
+bytes: the homepage must carry the `<title>` of the committed `index.html`, the feed must
+carry its Atom `<feed>` root element, and every
 probed page but `/404.html` must stay clear of the soft-404 pattern
 `scripts/check-links.sh` applies to external links, so a parked domain or a placeholder
 page served with 200 fails the probe (the list and the body checks are
@@ -1278,21 +1284,23 @@ first push after a quiet period is when this goes red; the
 [availability runbook](runbooks/availability-failure.md#the-schedule-freshness-job-is-red)
 has the recovery steps.
 
-Traffic analytics and shortcut usage tracking are not configured, so the site
-runs at zero visitor tracking: pages are served with no cookies and no
-measurement script, GitHub Pages gives the repository no access to request
-logs, and the homepage's video embeds already use youtube-nocookie for the
-same reason. Whether to keep it that way or adopt measurement is a deliberate
-choice that remains open in
+Zero visitor tracking is the standing state of hivecommons.dev, by decision:
 [issue #480](https://github.com/hivecommons/hivecommons.github.io/issues/480),
-which carries the deferred analytics half of
-[issue #73](https://github.com/hivecommons/hivecommons.github.io/issues/73);
-until it is made, the outreach surfaces — the homepage benchmarks and talk
-publicity, the Share-your-story flow and the shortcut redirects — land
-unmeasured, and the availability monitoring above stays the repository's only
-signal about the live site.
+which carried the deferred analytics half of
+[issue #73](https://github.com/hivecommons/hivecommons.github.io/issues/73),
+was closed by declining site analytics (its Option B). Traffic analytics and
+shortcut usage tracking are not configured: pages are served with no cookies
+and no measurement script, GitHub Pages gives the repository no access to
+request logs, and the homepage's video embeds already use youtube-nocookie for
+the same reason. The alternatives needed operator-only setup — an analytics
+property and token with privacy and consent settled, or infrastructure GitHub
+Pages does not expose. The accepted cost is that the outreach surfaces — the
+homepage benchmarks and talk publicity, the Share-your-story flow and the
+shortcut redirects — land unmeasured, and the availability monitoring above
+stays the repository's only signal about the live site.
 
-An operator who wants an aggregate, no-cookie signal can make the change:
+The decision is reversible. An operator who wants an aggregate, no-cookie
+signal can make the change:
 pick a backend and property (e.g. Cloudflare Web Analytics, already among the
 infrastructure thanked in [llms.txt](llms.txt)), settle the privacy and consent
 requirements, wire the snippet into the shared `<head>` of `index.html` and
