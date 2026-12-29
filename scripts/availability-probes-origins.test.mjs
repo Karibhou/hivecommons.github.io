@@ -866,6 +866,7 @@ status=200 seconds=0.400000
 cp index.html "$out"
 case "$url" in
   */404-probe-nonexistent/) status=404; cp 404.html "$out" ;;
+  */news/feed.xml) cp news/feed.xml "$out" ;;
   http://*) status=301; printf 'Location: https://hivecommons.dev/\\r\\n' > "$out" ;;
 esac
 while read -r u st se; do
