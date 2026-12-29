@@ -955,7 +955,8 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   would otherwise merge green. Each rule has a fixture self-test. Zero dependencies.
 - `node --test scripts/workflow-run-blocks.test.mjs` — static gate over the
   workflow-embedded bash that runs only when something is already broken (#457): the
-  `availability-alert` and `weekly-alert` jobs in `links.yml`, the refresh alert job in
+  `availability-alert` and `weekly-alert` jobs in `links.yml`, the push-to-main pairs in
+  `links.yml` and `fossa.yml` (#628), the refresh alert job in
   `news.yml` — a red scheduled run is
   emailed only to whoever last edited the cron, so the tracking issue they open or
   comment on is the only reliable outage signal — and the FOSSA policy-test fallback in
@@ -970,7 +971,9 @@ same `weekly-alert` tracking issue as any other weekly failure (#520).
   the semantic slips `bash -n` accepts (skipped where shellcheck is not installed, never
   in CI); and it pins the escalation
   paths' contracts: each alert job's `failure()` and `github.event_name == 'schedule'` gates
-  (plus its own `github.event.schedule` gate for `weekly-alert`), its `needs:` list,
+  (plus its own `github.event.schedule` gate for `weekly-alert`; `github.event_name ==
+  'push'` for the push-to-main pairs, whose `needs:` must name every job a push runs),
+  its `needs:` list,
   `permissions: issues: write`, gh authenticating as the job's own token, and both
   branches — comment on the open tracking issue, create it when none exists, found
   through the quoted `--search` and exact-title `--jq` match; the recovery jobs'
@@ -1211,12 +1214,19 @@ when either fails on a schedule, `monthly-and-drift-alert` opens or comments on
 one issue titled `scheduled jobs: listing drift or story solicitation failing`,
 which is closed by hand after a green run.
 
-A job that hits its `timeout-minutes` ends as `cancelled` rather than `failure`, so the
-scheduled alert jobs in the Link check, News refresh and Scorecard workflows fire on
-either result. This also means that cancelling a scheduled run by hand opens, or
-comments on, the tracking issue.
+Pushes to `main` have the same pair: when any job of a push run fails, `main-alert`
+opens or comments on one issue titled `ci: push run on main failing`, and
+`main-recovered` closes it on the first green push run, so an open issue means `main`
+was red at the last push (#628). The FOSSA license scan has its own pair and its own
+issue, `fossa: license scan on main failing`. See
+[the push-run section of the availability runbook](runbooks/availability-failure.md#a-push-run-on-main-is-red).
 
-Both alerts need a scheduled run to happen. GitHub disables a public repository's
+A job that hits its `timeout-minutes` ends as `cancelled` rather than `failure`, so the
+scheduled alert jobs in the Link check, News refresh and Scorecard workflows, and the
+push-to-main ones, fire on either result. This also means that cancelling a scheduled
+or push run by hand opens, or comments on, the tracking issue.
+
+The scheduled alerts need a scheduled run to happen. GitHub disables a public repository's
 scheduled workflows after 60 days without repository activity, and a workflow can be
 disabled by hand, and then nothing runs and nothing alerts. So on pushes to `main`
 in this repository, the `schedule-freshness` job runs `node scripts/schedule-freshness.mjs`, which asks

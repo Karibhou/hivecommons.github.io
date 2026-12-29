@@ -90,3 +90,53 @@ jobs:
             rc=$?
           fi
           exit "$rc"
+
+  fossa-alert:
+    # A failed scan on main (a missing FOSSA_API_KEY included, #501) was only an
+    # email to whoever pushed (#628); open one tracking issue, as links.yml's
+    # main-alert does. Its own title, so a green Link check run cannot close it.
+    if: always() && (failure() || contains(needs.*.result, 'cancelled')) && github.event_name == 'push' && github.repository == 'hivecommons/hivecommons.github.io'
+    needs: [fossa]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the license-scan issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="fossa: license scan on main failing"
+          number=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "Still failing: $RUN_URL"
+          else
+            gh issue create --title "$title" \
+              --body "The FOSSA license scan for a push to main failed: $RUN_URL. Open the run and read the log: if it says FOSSA_API_KEY is not set, restore the CNCF FOSSA push-only key; otherwise the scan itself failed, so re-run it once FOSSA is reachable."
+          fi
+
+  fossa-recovered:
+    # fossa-alert's counterpart, mirroring links.yml's main-recovered: close the
+    # tracking issue on the first green push scan. A no-op when none is open.
+    if: success() && github.event_name == 'push' && github.repository == 'hivecommons/hivecommons.github.io'
+    needs: [fossa]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Close the license-scan issue on recovery
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="fossa: license scan on main failing"
+          number=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue close "$number" --comment "Recovered: the FOSSA license scan for a push to main passed at $(date -u +%Y-%m-%dT%H:%M:%SZ) — $RUN_URL"
+          fi

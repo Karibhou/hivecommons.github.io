@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Static gate over the workflow-embedded bash that runs only when something is
 // already broken (#457): the `availability-alert` and `weekly-alert` jobs in
-// .github/workflows/links.yml, the `analysis-alert` / `analysis-recovered`
+// .github/workflows/links.yml, the push-to-main `main-alert` /
+// `main-recovered` pair beside them and its `fossa-alert` / `fossa-recovered`
+// twin in .github/workflows/fossa.yml (#628), the `analysis-alert` / `analysis-recovered`
 // pair in .github/workflows/scorecard.yml, the `refresh-alert` /
 // `refresh-recovered` pair in .github/workflows/news.yml and the
 // `close-linked-issues-alert` / `close-linked-issues-recovered` pair in
@@ -32,7 +34,8 @@
 //   and both branches — comment on the open tracking issue, create it when
 //   none exists, found through the quoted `--search` and exact-title `--jq`
 //   match, where a slip comments on the wrong issue or finds none. The
-//   event-name guard is what the `event` option pins: `event: null` for a
+//   event-name guard is what the `event` option pins: 'push' for the
+//   push-to-main pairs (#628), and `event: null` for a
 //   single-trigger workflow whose every failing run is the automation failing
 //   (close-linked-issues.yml runs only on pull_request closed), which instead
 //   pins a same-repo guard (`notFork`) because a fork's pull_request token is
@@ -63,6 +66,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { evalCondition } from "./actions-if.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
@@ -239,6 +243,7 @@ export function alertJobProblems(yaml, { job, needs, cron, event = "schedule", n
 // a fork's pull_request token is read-only and could not close the issue.
 export function recoveryJobProblems(yaml, { job, needs, cron, event = "schedule", merged = false, notFork = false }) {
   const problems = [];
+  const kind = event === "schedule" ? "scheduled" : event;
   const found = workflowJobs(yaml).find((j) => j.name === job);
   if (!found) return [`links.yml has no \`${job}\` job`];
   const body = found.body;
@@ -249,7 +254,7 @@ export function recoveryJobProblems(yaml, { job, needs, cron, event = "schedule"
     problems.push(`\`${job}\`: its \`if:\` must include success() — the job exists to report a recovered run`);
   }
   if (event && !cond.includes(`github.event_name == '${event}'`)) {
-    problems.push(`\`${job}\`: its \`if:\` must include github.event_name == '${event}' — only a scheduled run may close the tracking issue a scheduled failure opened`);
+    problems.push(`\`${job}\`: its \`if:\` must include github.event_name == '${event}' — only a ${kind} run may close the tracking issue a ${kind} failure opened`);
   }
   if (merged && !cond.includes("github.event.pull_request.merged == true")) {
     problems.push(`\`${job}\`: its \`if:\` must include github.event.pull_request.merged == true — the watched job is skipped when a PR closes without merging, and a skipped run is not a recovery; only a green run of the automation itself may close the tracking issue`);
@@ -981,6 +986,39 @@ test("links.yml weekly-recovered holds the alert-recovery contract", () => {
   assert.deepEqual(recoveryJobProblems(linksYaml, { job: "weekly-recovered", needs: ["build", "gem-drift", "links", "test", "viewport", "redirects"], cron: "17 9 * * 1" }), []);
 });
 
+// The push-to-main pairs (#628). `needs` is derived, not listed: every job in the
+// workflow that runs on a push, so a gate added later cannot fail on main unwatched.
+const CANONICAL_ONLY = "github.repository == 'hivecommons/hivecommons.github.io'";
+const PUSH_PAIRS = [
+  { file: "links.yml", yaml: linksYaml, alert: "main-alert", recovered: "main-recovered", title: "ci: push run on main failing" },
+  { file: "fossa.yml", yaml: fossaYaml, alert: "fossa-alert", recovered: "fossa-recovered", title: "fossa: license scan on main failing" },
+];
+const conditionOf = (body) => /^\s{4}if:[ \t]*(.+)$/m.exec(body)?.[1].trim();
+function pushGates(yaml) {
+  return workflowJobs(yaml).filter(({ body }) => {
+    const cond = conditionOf(body)?.replace(` && ${CANONICAL_ONLY}`, "");
+    if (!cond) return true;
+    if (/\b(?:success|failure|always)\(\)/.test(cond)) return false; // the alert and recovery jobs
+    const runs = evalCondition(cond, { eventName: "push" });
+    assert.notEqual(runs, undefined, `cannot evaluate \`if: ${cond}\``);
+    return runs;
+  }).map((j) => j.name);
+}
+
+for (const { file, yaml, alert, recovered, title } of PUSH_PAIRS) {
+  test(`${file} ${alert} and ${recovered} hold the alert contracts for every job a push runs`, () => {
+    const needs = pushGates(yaml);
+    assert.ok(needs.length, `${file} has no job that runs on a push`);
+    assert.deepEqual(alertJobProblems(yaml, { job: alert, needs, event: "push" }), []);
+    assert.deepEqual(recoveryJobProblems(yaml, { job: recovered, needs, event: "push" }), []);
+    for (const job of [alert, recovered]) {
+      const { body } = workflowJobs(yaml).find((j) => j.name === job);
+      assert.ok(conditionOf(body).includes(CANONICAL_ONLY), `${job}: a fork's push must not touch issues`);
+      assert.ok(body.includes(`title="${title}"\n`), `${job}: the pair must share the title "${title}"`);
+    }
+  });
+}
+
 test("scorecard.yml analysis-alert holds the outage-alert contract", () => {
   assert.deepEqual(alertJobProblems(scorecardYaml, { job: "analysis-alert", needs: ["analysis"] }), []);
 });
@@ -1009,12 +1047,14 @@ test("close-linked-issues.yml recovered holds the alert-recovery contract", () =
   assert.deepEqual(recoveryJobProblems(closeLinkedYaml, { job: "close-linked-issues-recovered", needs: ["close-linked-issue"], event: null, merged: true, notFork: true }), []);
 });
 
-test("a scheduled alert job also fires when a watched job hits its timeout", () => {
+test("a scheduled or push alert job also fires when a watched job hits its timeout", () => {
   const read = (name) => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
   for (const [file, job] of [
     ["links.yml", "availability-alert"],
     ["links.yml", "weekly-alert"],
     ["links.yml", "monthly-and-drift-alert"],
+    ["links.yml", "main-alert"],
+    ["fossa.yml", "fossa-alert"],
     ["news.yml", "refresh-alert"],
     ["scorecard.yml", "analysis-alert"],
   ]) {

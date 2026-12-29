@@ -185,6 +185,28 @@ below will find no scheduled run for it until then.
 5. Every outage or link-rot week the schedule missed went unchecked: run the probe and
    a full link check (`gh workflow run links.yml`) before closing the incident.
 
+## A push run on main is red
+
+When any job of a Link check run for a push to `main` fails or times out, the workflow
+opens, or comments on, one issue titled `ci: push run on main failing`. GitHub Pages
+deploys from `main` whether or not that run is green, so check the live site as well.
+
+1. Open the run linked from the issue's newest comment (or its body) and find the failed
+   job: `gh run view <run-id> --log-failed --repo hivecommons/hivecommons.github.io`.
+2. For `schedule-freshness`, use the section above. For any other job, use the
+   [per-job triage table](weekly-link-check-failure.md#triage): the same gates run weekly.
+3. `viewport` can fail intermittently in headless WebKit (#578, #581, #600). If the log
+   shows a browser fault and not a layout assertion, re-run the failed jobs:
+   `gh run rerun <run-id> --failed --repo hivecommons/hivecommons.github.io`.
+4. If the commit is at fault, fix forward or [roll back](release-rollback.md).
+
+The issue closes itself on the first green push run. A re-run keeps its push event, so
+re-running to green closes it too; a manual dispatch or a scheduled run does not.
+
+A failed license scan on `main` opens its own issue, `fossa: license scan on main
+failing`, which closes the same way. If its log says `FOSSA_API_KEY` is not set, restore
+that repository secret (#501).
+
 ## After
 
 - Re-run the `availability` job via manual dispatch and confirm it passes.

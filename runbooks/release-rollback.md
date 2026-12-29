@@ -26,6 +26,7 @@ broken HTML/CSS to every visitor, so treat any of these as user-impacting.
   tab, filter to `main` branch, or run
   `gh run list --workflow links.yml --branch main --event push --limit 1 --repo hivecommons/hivecommons.github.io`.
   `--event push` keeps the 6-hourly scheduled probe runs, which also land on `main` and skip the gate jobs, out of this check.
+  An open `ci: push run on main failing` issue means the last push run was red.
   If the latest run failed, it already pinpointed the broken link, anchor, redirect, or
   markup — use the error output to guide the fix. A red `build` job there means either
   the Jekyll build itself errored (so the commit never deployed and the live site is

@@ -919,3 +919,58 @@ jobs:
             gh issue create --title "$title" \
               --body "A scheduled board job failed: $RUN_URL. Open the run and read the failing job's log (listing-drift or story-solicitation). Its tracking issue was not refreshed. Close this issue once a later run of that job is green."
           fi
+
+  main-alert:
+    # A push to main runs the full gate set on the branch GitHub Pages deploys
+    # from, but a red push run was only an email to whoever pushed (#628), and a
+    # pull request can pass the intermittent viewport gate and then fail it here
+    # (#578, #581, #600). Open one tracking issue, as availability-alert does
+    # for scheduled runs. `needs` is every job that runs on a push. Canonical
+    # repository only, like schedule-freshness: a fork's push must not file issues.
+    if: always() && (failure() || contains(needs.*.result, 'cancelled')) && github.event_name == 'push' && github.repository == 'hivecommons/hivecommons.github.io'
+    needs: [build, links, redirects, schedule-freshness, test, viewport]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the push-run issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="ci: push run on main failing"
+          number=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "Still failing: $RUN_URL"
+          else
+            gh issue create --title "$title" \
+              --body "The Link check run for a push to main failed: $RUN_URL. Open the run and read the failing job's log. Follow runbooks/availability-failure.md, section 'A push run on main is red'."
+          fi
+
+  main-recovered:
+    # main-alert's counterpart, mirroring availability-recovered: close the
+    # tracking issue on the first green push run, so an open issue means main was
+    # red at the last push. A re-run keeps its push event, so re-running a flaky
+    # job to green closes it too. A no-op when no such issue is open.
+    if: success() && github.event_name == 'push' && github.repository == 'hivecommons/hivecommons.github.io'
+    needs: [build, links, redirects, schedule-freshness, test, viewport]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Close the push-run issue on recovery
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="ci: push run on main failing"
+          number=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue close "$number" --comment "Recovered: the Link check run for a push to main passed at $(date -u +%Y-%m-%dT%H:%M:%SZ) — $RUN_URL"
+          fi
