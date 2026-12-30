@@ -1139,7 +1139,7 @@ jobs:
             gh issue comment "$number" --body "Still failing: $RUN_URL"
           else
             gh issue create --title "$title" \
-              --body "A scheduled board job failed: $RUN_URL. Open the run and read the failing job's log (listing-drift or story-solicitation). Its tracking issue was not refreshed. Close this issue once a later run of that job is green."
+              --body "A scheduled board job failed: $RUN_URL. Open the run and read the failing job's log (listing-drift or story-solicitation). Its tracking issue was not refreshed. For listing-drift follow runbooks/project-listing-drift.md, section 'The job is red'; for story-solicitation follow runbooks/story-solicitation.md, section 'The job is red'. Close this issue once a later run of that job is green."
           fi
 
   main-alert:

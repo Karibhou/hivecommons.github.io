@@ -976,6 +976,7 @@ test("links.yml weekly-alert holds the outage-alert contract", () => {
 
 test("links.yml monthly-and-drift-alert holds the outage-alert contract", () => {
   assert.deepEqual(alertJobProblems(linksYaml, { job: "monthly-and-drift-alert", needs: ["listing-drift", "story-solicitation"] }), []);
+  assert.match(linksYaml, /A scheduled board job failed: [^\n]* follow runbooks\/project-listing-drift\.md, section 'The job is red'; [^\n]* follow runbooks\/story-solicitation\.md, section 'The job is red'\./, "`monthly-and-drift-alert`: the issue body must point at both runbooks' sections (#660)");
 });
 
 test("links.yml availability-recovered holds the alert-recovery contract", () => {
