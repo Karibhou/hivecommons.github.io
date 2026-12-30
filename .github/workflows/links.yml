@@ -37,8 +37,8 @@ jobs:
     steps:
       # The probe's body checks read the committed tree: the soft-404 pattern
       # from scripts/check-links.sh, the homepage's expected <title> from
-      # index.html, the rendering assets to probe and the featured talks'
-      # YouTube video ids to check (below). Without a checkout those markers
+      # index.html, the rendering assets to probe and the featured videos'
+      # YouTube ids to check (below). Without a checkout those markers
       # and those lists cannot be derived.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -316,7 +316,7 @@ jobs:
             fi
             echo "$url returned HTTP $status in ${duration}s"
           done
-          # Featured talks (#510): the homepage's flagship talks are
+          # Featured videos (#510, #659): the homepage's flagship talks are
           # youtube-nocookie.com embeds, and that embed endpoint answers
           # HTTP 200 with an error player for a video that was deleted or
           # made private — every check above passes while each visitor sees
@@ -326,7 +326,25 @@ jobs:
           # an available video, 400 for a nonexistent id. Derive every
           # embed id from the checkout (any page's, not only the
           # homepage's, so adding or moving a talk cannot rot the list)
-          # and require each to answer 200.
+          # and require each to answer 200. A video published only as a
+          # plain watch link is the same failure (#659): the homepage's
+          # "Prefer to watch? See how Hive works" link (and llms.txt's
+          # copy of it) names a video no embed carries, and the watch
+          # endpoint itself answers HTTP 200 with an error player for a
+          # removed id, so the weekly link check passes it vacuously.
+          # Collect youtube.com/watch?v=<id> hrefs from every committed
+          # page and llms.txt alongside the embeds — the same derivation,
+          # so a featured video cannot slip the probe by changing form —
+          # deduplicated, and oEmbed-check each. Each derivation pipeline
+          # ends in `|| true` and the loop fails when it derives nothing:
+          # this job's shell is bash -eo pipefail, so errexit is active in
+          # the process substitution below, and a pipeline that matches
+          # nothing (a future site publishing its featured videos only in
+          # the other form) would abort the subshell before the other
+          # pipeline runs — or leave the loop with no ids at all — and the
+          # probe would pass vacuously, the same rot-green class #659 and
+          # #648 filed. The redirect-page and destination probes carry the
+          # same guard (#487).
           video_probed=0
           while IFS= read -r video_id; do
             [[ -n "$video_id" ]] || continue
@@ -338,7 +356,7 @@ jobs:
             duration="${status_time#* }"
             video_probed=$((video_probed + 1))
             if [[ "$status" != 200 ]]; then
-              echo "::error::Featured talk unavailable: YouTube video $video_id (oEmbed returned HTTP $status, expected 200)"
+              echo "::error::Featured video unavailable: YouTube video $video_id, embedded or watch-linked on a committed page (oEmbed returned HTTP $status, expected 200)"
               if [[ -s "$err" ]]; then
                 sed 's/^/  /' "$err"
               fi
@@ -352,8 +370,15 @@ jobs:
               sed 's/^/  /' "$err"
             fi
             echo "YouTube video $video_id is available (oEmbed 200 in ${duration}s)"
-          done < <(grep -rhoE 'youtube-nocookie\.com/embed/[A-Za-z0-9_-]+' \
-            --include='*.html' --exclude-dir=.git . | sed -E 's#.*/embed/##' | sort -u)
+          done < <({ grep -rhoE 'youtube-nocookie\.com/embed/[A-Za-z0-9_-]+' \
+              --include='*.html' --exclude-dir=.git . | sed -E 's#.*/embed/##' || true
+            grep -rhoE 'youtube\.com/watch\?v=[A-Za-z0-9_-]+' \
+              --include='*.html' --include='llms.txt' --exclude-dir=.git . | sed -E 's#.*\?v=##' || true
+          } | sort -u)
+          if (( video_probed == 0 )); then
+            echo "::error::No featured videos found in the checkout: the oEmbed probe would pass vacuously (#510, #659)"
+            failed=$((failed + 1))
+          fi
           # Shortcut destinations (#487): /docs/, /code/, /discord/ and /join/
           # (like every other shortcut) are zero-second meta-refresh redirect
           # pages — the page a visitor actually lands on is the refresh
@@ -398,6 +423,10 @@ jobs:
             ["https://calendar.google.com/calendar/event?action=TEMPLATE&tmeid=MGU0cmRlbjZvbXZpZTljZTRqZWg5ZTJlbmMgYjQzZGMyOGE4ODhkMzE2YWExZmU0YTQ3YmYzMDM4Y2QxYmNhN2JiYjJiNWNkYmY1ZTdlY2I5Y2MxMDY3MmE5NUBn&tmsrc=b43dc28a888d316aa1fe4a47bf3038cd1bca7bbb2b5cdbf5e7ecb9cc10672a95%40group.calendar.google.com&scp=ALL"]="200"
           )
           declare -A dest_shortcuts=()
+          # Every check that can fail counts in the probed total (#658), so the
+          # record's passed (total - failed) never charges a pre-probe
+          # configuration failure against a probed URL.
+          dest_probed=0
           while IFS= read -r page; do
             shortcut="${page#./}"
             shortcut="${shortcut%/index.html}"
@@ -408,6 +437,7 @@ jobs:
             target="$(printf '%s\n' "$meta" | sed -En 's/.*content[[:space:]]*=[[:space:]]*"[^"]*[Uu][Rr][Ll][[:space:]]*=[[:space:]]*([^"]+).*/\1/p' | sed -e 's/[[:space:]]*$//' -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&quot;/"/g' -e "s/&#39;/'/g" -e 's/&amp;/\&/g')"
             if [[ -z "$target" ]]; then
               echo "::error::$shortcut/index.html carries a meta refresh but no refresh URL could be extracted for the destination probe (#487)"
+              dest_probed=$((dest_probed + 1))
               failed=$((failed + 1))
               continue
             fi
@@ -417,9 +447,9 @@ jobs:
               dest_shortcuts["$target"]="/$shortcut/"
             fi
           done < <(grep -rl 'http-equiv="refresh"' --include='index.html' --exclude-dir=.git . | sort)
-          dest_probed=0
           if (( ${#dest_shortcuts[@]} == 0 )); then
             echo "::error::No shortcut redirect pages found in the checkout: the destination probe would pass vacuously (#487)"
+            dest_probed=$((dest_probed + 1))
             failed=$((failed + 1))
           fi
           for dest in "${!dest_shortcuts[@]}"; do
@@ -478,7 +508,7 @@ jobs:
           # masked retry is still worth a warning.
           LIVEDOC_URL="https://docs.google.com/document/d/1eVJnPR4zua5ZhOqg-vVT-ndBpwXbPOdXar7AZqlqky0"
           LIVEDOC_TITLE_MARKER="Hive Commons Community Meeting Information, Agenda, and Notes"
-          livedoc_probed=0
+          livedoc_probed=1
           agenda_doc_url="$(grep -Eo 'https://docs\.google\.com/document/d/[A-Za-z0-9_-]+' agenda/index.html | head -n 1 || true)"
           if [[ -z "$agenda_doc_url" ]]; then
             echo "::error::agenda/index.html links no Google Doc: /agenda/'s primary call to action is the live agenda doc, and the probe cannot check it (#642)"
@@ -487,7 +517,6 @@ jobs:
             echo "::error::agenda/index.html links $agenda_doc_url, not the pinned $LIVEDOC_URL: retargeting the live agenda doc must update the link, the LIVEDOC_URL pin here and the LIVE_DOC_URL pin in scripts/agenda-archive.test.mjs together (#642)"
             failed=$((failed + 1))
           else
-            livedoc_probed=$((livedoc_probed + 1))
             status_time=$(curl --silent --show-error --fail --output "$body" \
               --write-out '%{http_code} %{time_total}' --connect-timeout 10 --max-time 30 \
               --retry 2 --retry-delay 5 "$agenda_doc_url/preview" 2>"$err" || true)
@@ -596,7 +625,7 @@ jobs:
             echo "::warning::Could not write the probe's latency record (#636); the probe results in this log are unaffected"
           fi
           if (( failed > 0 )); then
-            echo "::error::$failed of $((probed + asset_probed + video_probed + dest_probed + redirect_probed + notfound_probed + livedoc_probed)) probed pages, rendering assets, featured talks, shortcut destinations, the live agenda doc, the insecure-origin redirect and the unknown-path 404 mapping did not return HTTP 200, the right content, a timely response, the expected https redirect or the expected 404 mapping"
+            echo "::error::$failed of $((probed + asset_probed + video_probed + dest_probed + redirect_probed + notfound_probed + livedoc_probed)) probed pages, rendering assets, featured videos, shortcut destinations, the live agenda doc, the insecure-origin redirect and the unknown-path 404 mapping did not return HTTP 200, the right content, a timely response, the expected https redirect or the expected 404 mapping"
             exit 1
           fi
       - name: Keep the probe's latency record
