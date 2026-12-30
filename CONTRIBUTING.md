@@ -76,8 +76,8 @@ Sign off every commit (`git commit -s`) for the Developer Certificate of Origin 
 ### Required status checks
 
 Opening the pull request is not the last gate: branch protection on `main`
-must require a green run of every CI job that runs on a pull request —
-exactly these:
+must require a green run of every job in `.github/workflows/links.yml` that
+runs on a pull request — exactly these:
 
 - `build`
 - `links`
@@ -93,6 +93,32 @@ required status checks as well (repository Settings → Branches → the rule fo
 `main`): `scripts/ci-wiring.test.mjs` fails the build until the list above
 names every such job, so the workflow, this list and the rule cannot drift
 apart silently.
+
+Checks from other workflows also report on a pull request but are not in that
+rule. The [AI credit check](#ai-credit-check) is one of them.
+
+### AI credit check
+
+The `ai-credit / No AI credit lines in commits` check
+(`.github/workflows/ai-credit-check.yml`, #657) fails a pull request when one of its
+commits credits an AI tool: a `Co-authored-by` line naming a model, a "Generated with"
+line, a sign-off in a tool's name, or a commit made under a tool's own address.
+`Co-authored-by` lines for people pass. The check is advisory: branch protection does
+not require it. Fix a red run anyway, because a squash merge copies those lines onto
+`main`, where they cannot be removed.
+
+Some AI tools add such a line by default, so turn commit attribution off in the tool's
+settings. Disclose AI help in the pull request description instead. To remove a line
+from your latest commit, delete it in the editor that the first command opens:
+
+```sh
+git commit --amend
+git push --force-with-lease
+```
+
+When older commits carry the line, run the three commands the failed check prints in its
+log and run summary. They rewrite the messages of all the pull request's commits and
+leave the files unchanged.
 
 ## When to add a new check
 
@@ -129,3 +155,6 @@ Ask on [Discord](https://hivecommons.dev/discord) or bring it to the biweekly
 
 For review, governance and the AI-agent contribution policy, see the org-wide
 [contributing guide](https://github.com/hivecommons/.github/blob/main/CONTRIBUTING.md).
+In this repository the [AI credit check](#ai-credit-check) applies on top of that policy:
+a model `Co-authored-by` line fails it, even where the org policy says the line is
+tolerated.
